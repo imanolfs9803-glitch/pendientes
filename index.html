@@ -482,11 +482,24 @@ const payload=(o,fs)=>{const p={};for(const f of fs){
 let changed=false;
 const touch=t=>{t.mod=Math.max(Date.now(),(t.mod||0)+1);changed=true;saveLocal()};
 
+const asList=l=>({id:l.id,name:clean(l.displayName),def:l.wellknownListName==='defaultList'});
+async function pullLists(){ // /lists a veces omite listas en cuentas personales; /lists/delta las trae todas. Se combinan.
+ const m=new Map();let ok=0,er;
+ for(const u of['/delta',''])try{for(const l of await all(u))if(!l['@removed']&&l.displayName!=null)m.set(l.id,{...m.get(l.id),...l});ok++}catch(e){if(e instanceof NeedLogin)throw e;er=e}
+ if(!ok)throw er;return[...m.values()];
+}
 async function doMs(){
  // 1. leer todo To Do; si algo falla aquí, no se toca nada
- const lists=(await all('')).filter(l=>l.wellknownListName!=='flaggedEmails').map(l=>({id:l.id,name:clean(l.displayName),def:l.wellknownListName==='defaultList'}));
- const def=lists.find(l=>l.def)||lists[0],R=new Map();if(!def)throw new NeedLogin('La cuenta '+ms.user+' no tiene listas en To Do. ¿Es la misma de tu cel?');
+ const lists=(await pullLists()).filter(l=>l.wellknownListName!=='flaggedEmails').map(asList);
+ let def=lists.find(l=>l.def);
+ if(!def&&ms.def&&ms.defOf===ms.sub){def=lists.find(l=>l.id===ms.def);if(!def)lists.push(def=asList(await gr('GET','/'+E(ms.def))));def.def=true} // la principal ya conocida, aunque venga omitida
+ if(def&&ms.def!==def.id){ms.def=def.id;ms.defOf=ms.sub;msSave()}
+ def=def||lists[0];const R=new Map();if(!def)throw new NeedLogin('La cuenta '+ms.user+' no devolvió listas de To Do. ¿Es la misma de tu cel?');
  for(const L of lists)for(const r of await pullTasks(L.id))R.set(r.id,{r,L});
+ // antes de dar algo por borrado en To Do se pregunta por esa tarea en particular
+ for(const t of S.tasks.filter(t=>t.ms&&!R.has(t.ms.i))){const{l,i}=t.ms;
+  try{const k=await gr('GET',tu(l,i));let L=lists.find(x=>x.id===l);if(!L){L=asList(await gr('GET','/'+E(l)));lists.push(L)}
+   k.checklistItems=await all(tu(l,i)+'/checklistItems');R.set(k.id,{r:k,L})}catch(e){if(e.status!==404&&e.status!==400)throw e}}
  const listFor=async p=>{if(!p)return def;let L=lists.find(l=>lc(l.name)===lc(p));
   if(!L){const d=await gr('POST','',{displayName:p});L={id:d.id,name:clean(d.displayName),def:false};lists.push(L)}return L};
  // 2. dos copias del mismo pendiente: queda la más reciente
