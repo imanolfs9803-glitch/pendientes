@@ -413,12 +413,13 @@ const msSave=()=>{try{localStorage.setItem(MK,JSON.stringify(ms))}catch(e){}};
 const b64=u=>btoa(String.fromCharCode(...u)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 class NeedLogin extends Error{}
 const net=(u,o)=>fetch(u,o).catch(()=>{throw Error('Sin conexión. Se reintenta solo.')});
+const bound=()=>S.tasks.some(t=>t.ms); // ya hay pendientes ligados a una cuenta
 async function login(silent){
  const v=b64(crypto.getRandomValues(new Uint8Array(48))),state=b64(crypto.getRandomValues(new Uint8Array(12)));
  const ch=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))));
  sessionStorage.setItem('ms-pkce',JSON.stringify({v,state}));
  const p={client_id:ms.cid,response_type:'code',redirect_uri:RED,response_mode:'query',scope:SCOPE,state,code_challenge:ch,code_challenge_method:'S256'};
- if(ms.user)p.login_hint=ms.user;if(silent)p.prompt='none';
+ if(ms.user&&(silent||bound()))p.login_hint=ms.user;p.prompt=silent?'none':'select_account';
  location.assign(AUTH+'authorize?'+new URLSearchParams(p));
 }
 async function token(body){
@@ -436,7 +437,7 @@ async function callback(){ // regreso del inicio de sesión
  try{
   const d=await token({grant_type:'authorization_code',code:q.get('code'),redirect_uri:RED,code_verifier:k.v});
   const c=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(d.id_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0))));
-  if(ms.sub&&ms.sub!==c.sub){delete ms.at;delete ms.rt;mstate='ask';merr='Este tablero está ligado a '+ms.user+'. Entra con esa cuenta.';msSave();return true}
+  if(ms.sub&&ms.sub!==c.sub&&bound()){delete ms.at;delete ms.rt;mstate='ask';merr='Este tablero está ligado a '+ms.user+'. Entra con esa cuenta.';msSave();return true}
   ms.sub=c.sub;ms.user=c.preferred_username||c.name||'tu cuenta';msSave();mstate='on';
  }catch(e){mstate='ask';merr=e.message}
  return true;
@@ -484,7 +485,7 @@ const touch=t=>{t.mod=Math.max(Date.now(),(t.mod||0)+1);changed=true;saveLocal()
 async function doMs(){
  // 1. leer todo To Do; si algo falla aquí, no se toca nada
  const lists=(await all('')).filter(l=>l.wellknownListName!=='flaggedEmails').map(l=>({id:l.id,name:clean(l.displayName),def:l.wellknownListName==='defaultList'}));
- const def=lists.find(l=>l.def)||lists[0],R=new Map();if(!def)throw Error('To Do no devolvió ninguna lista.');
+ const def=lists.find(l=>l.def)||lists[0],R=new Map();if(!def)throw new NeedLogin('La cuenta '+ms.user+' no tiene listas en To Do. ¿Es la misma de tu cel?');
  for(const L of lists)for(const r of await pullTasks(L.id))R.set(r.id,{r,L});
  const listFor=async p=>{if(!p)return def;let L=lists.find(l=>lc(l.name)===lc(p));
   if(!L){const d=await gr('POST','',{displayName:p});L={id:d.id,name:clean(d.displayName),def:false};lists.push(L)}return L};
@@ -588,9 +589,9 @@ async function msSync(){
 function msStatus(){
  const s=$('msync'),b=$('mconn');s.className='';b.hidden=true;b.textContent='Conectar To Do';
  if(mrun)s.textContent='Sincronizando con To Do…';
- else if(mstate==='on')s.textContent=mlast?'To Do al día, '+new Date(mlast).toLocaleTimeString('es-MX',{hour:'numeric',minute:'2-digit'}):'';
+ else if(mstate==='on')s.title=ms.user||'',s.textContent=mlast?'To Do al día, '+new Date(mlast).toLocaleTimeString('es-MX',{hour:'numeric',minute:'2-digit'}):'';
  else if(mstate==='err'){s.className='bad';s.textContent='To Do: '+merr}
- else{b.hidden=false;s.textContent=merr;if(merr)s.className='bad';if(ms.user)b.textContent='Reconectar To Do'}
+ else{b.hidden=false;s.textContent=merr;if(merr)s.className='bad';if(ms.user)b.textContent=bound()?'Reconectar To Do':'Elegir cuenta'}
 }
 function setup(){
  $('red').textContent=web?RED:'Abre el tablero desde su dirección web (https://…). Con doble clic en el archivo, Microsoft no permite iniciar sesión.';
